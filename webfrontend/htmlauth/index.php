@@ -3187,7 +3187,7 @@ $fb_adressen = array(
 <div class="sm-legende">
 <span><i class="sm-punkt sm-b-aktion"></i> <?= fb_t('LEGENDE.AKTION_LOG') ?></span>
 </div>
-<p class="sm-hilfe"><?= fb_t('LOG.ERKLAERUNG') ?>
+<p class="sm-hilfe"><?= fb_t('LOG.ERKLAERUNG') ?>&#32;
 <span class="sm-mono"><?= fb_e($fb_p['log']) ?></span></p>
 <?php if ($fb_logzeilen) { ?>
 <div class="sm-log"><?= fb_e(implode("\n", $fb_logzeilen)) ?></div>
