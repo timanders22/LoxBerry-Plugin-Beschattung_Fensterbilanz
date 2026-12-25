@@ -45,6 +45,8 @@
  * Das Plugin liefert ein Urteil, Loxone entscheidet.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/fb_lib.php';
 

@@ -29,6 +29,12 @@
  *    die Kongruenzprobe im Reiter Test.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('f_aktiv' => 1, 'f_azimut' => 1, 'f_blend_h' => 1, 'f_blend_w' => 1, 'f_dach_h' => 1, 'f_dach_t' => 1,
+    'f_daemmen' => 1, 'f_fh' => 1, 'f_flaeche' => 1, 'f_gwert' => 1, 'f_horizont' => 1, 'f_kuerzel' => 1, 'f_loeschen' => 1,
+    'f_name' => 1, 'f_neigung' => 1, 'f_raum' => 1, 'f_raumwerte' => 1, 'f_traegheit' => 1, 'p_wahl' => 1, 'r_qm' => 1,
+    'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1, 'tts_ziel_sprache' => 1,
+    'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Die Bibliothek liegt im UNANGEMELDETEN Bereich, weil der Endpunkt sie
@@ -70,7 +76,7 @@ if ($fb_p['home'] !== '' && is_file($fb_p['home'] . '/libs/phplib/loxberry_syste
 /* Die Reiter, ausgeschrieben. Positivliste, Leiste und die id der Bereiche
  * tragen dieselben Namen - dass sie auseinanderlaufen KOENNEN, ist der
  * Preis dafuer, dass das Pruefwerkzeug sie ueberhaupt sieht. */
-$fb_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$fb_reiter = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 $fb_tab = 'tab-settings';
 if (isset($_POST['activetab']) && is_string($_POST['activetab'])
     && in_array($_POST['activetab'], $fb_reiter, true)) {
@@ -120,6 +126,9 @@ if ($fb_post) {
         fb_log('Ein Formular ohne gueltiges Merkmal wurde abgewiesen.');
     }
 }
+
+$fb_sb = require __DIR__ . '/schaubild_linie.php';
+$fb_sb_felder = '<input data-role="none" type="hidden" name="fmt" value="' . fb_e($fb_merkmal) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
 
 /* Die Konfiguration einmal vervollstaendigen. Steht hier und nicht im
  * Endpunkt, weil sie schreibt. */
@@ -1104,6 +1113,11 @@ if ($fb_post && isset($_POST['wasware'])) {
 /* ---------------- Speichern: MQTT ---------------- */
 /* 0.12.22: Sprachansagen, eigenes Formular. Die Testansage spricht immer. */
 /* 0.12.41: Testmeldung an SignalBot (Knopf unter den Sprachansagen) - wie die Testansage darunter. */
+if ($fb_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($fb_sb_ok, $fb_sb_satz) = schaubild_absenden($fb_sb, $_POST);
+    if ($fb_sb_ok) { $fb_meldungen[] = fb_e($fb_sb_satz); } else { $fb_fehler[] = fb_e($fb_sb_satz); }
+    $fb_tab = 'tab-schaubild';
+}
 if ($fb_post && isset($_POST['meld_test'])) {
     list($fb_at, $fb_ag) = fb_meld_test();
     if ($fb_at) { $fb_meldungen[] = fb_t('SIGNALMELDUNG.T_OK'); } else { $fb_fehler[] = $fb_ag; }
@@ -1432,7 +1446,7 @@ if ($fb_post && sicherung_lade_eingang($_POST) !== '') {
     } else {
         $fb_lsp = fb_config_sperre();
         $fb_ld = fb_lade_roh();
-        $fb_lv = fb_config(false);
+        $fb_lv = fb_lade_verwendet();
         $fb_un = array();
         if ($fb_ld !== null) {
             list($fb_lneu, $fb_un) = sicherung_lade_uebernehmen_stand($fb_ld, $fb_lv, sicherung_lade_beanstandungen($fb_ladeb, $fb_ld, $fb_lv));
@@ -1462,6 +1476,7 @@ if ($fb_post_roh) {
      * angezeigt (siehe oben) - die Eingaben gelten dann fuer diese Seite. */
     if ($fb_eingaben !== null) { fb_eingaben_setzen($fb_eingaben); }
 } else {
+    schaubild_abruf($fb_sb, $fb_sb_felder);
     $fb_einmal = fb_einmal_lesen();
     if ($fb_einmal !== null) {
         $fb_meldungen = $fb_einmal['meldungen'];
@@ -1579,6 +1594,14 @@ if ($fb_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1763,6 +1786,8 @@ fb_lade_melden($fb_lade); ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= $fb_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
 	   href="index.php?form=settings"><?= fb_e(fb_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $fb_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+	   href="index.php?form=schaubild"><?= fb_e(fb_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $fb_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
 	   href="index.php?form=mqtt">MQTT</a>
 	<a class="sm-tab<?= $fb_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -2561,6 +2586,12 @@ if ($fb_alt_w) { ?>
 </div>
 </div>
 
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $fb_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= fb_e(fb_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($fb_sb, $fb_sb_felder) ?>
+</div>
+
 <!-- ================= Reiter: MQTT ================= -->
 <div class="sm-seite<?= $fb_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" id="tab-mqtt">
 <h2>MQTT</h2>
@@ -3176,6 +3207,9 @@ $fb_adressen = array(
 </div>
 <?php if ($fb_testausgabe !== '') { ?>
 <div class="sm-pre"><?= fb_e($fb_testausgabe) ?></div>
+<?php } elseif ($fb_tab === 'tab-test') {
+    list($fb_sb_ok, $fb_sb_satz) = schaubild_pruefzeile($fb_sb); ?>
+<div class="sm-pre"><?= fb_e(fb_pruefzeile(fb_klartext('SCHAUBILD.PRUEFUNG'), $fb_sb_ok, $fb_sb_satz)) ?></div>
 <?php } ?>
 </div>
 
@@ -3241,6 +3275,7 @@ if (class_exists('LBWeb', false) && method_exists('LBWeb', 'loglist_html')) { ?>
 	zeige(<?= json_encode($fb_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($fb_rahmen) {
     LBWeb::lbfooter();

@@ -2,6 +2,7 @@
 require_once __DIR__ . '/sprachausgabe.php';     // Stamm, fuer die Vorgaben der Sprachansagen schon beim ersten Lesen der Konfiguration
 require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit 0.12.41)
 require_once __DIR__ . '/sicherung.php';         // 0.12.32: gemeinsames Sicherungsmodul (Abschrift von Werkzeuge/gemeinsam/sicherung.php)
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.12.41, Regeln/07)
 /**
  * Fensterbilanz - gemeinsame Bibliothek
@@ -1277,12 +1278,20 @@ function fb_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function fb_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = fb_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = fb_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst fb_config(false)). */
 function fb_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = fb_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(fb_lade_b($maskiert), $d, is_array($cfg) ? $cfg : fb_config(false));
+    return sicherung_lade_beanstandungen(fb_lade_b($maskiert), $d, fb_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -1290,7 +1299,7 @@ function fb_lade_behalten(array $cfg)
 {
     $d = fb_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = fb_config(false);
+    $v = fb_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(fb_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -5170,13 +5179,24 @@ function fb_median($reihe)
 /** Die Schluessel der Sprachansagen in der Hauptkonfiguration. */
 function fb_ansage_schluessel()
 {
-    return array('tts', 'ansage_regeln', 'ansage_haken', 'meldung', 'ansage_token_herkunft', 'ansage_aus_datei');
+    return array('tts', 'ansage_regeln', 'ansage_haken', 'meldung', 'ansage_token_herkunft', 'ansage_aus_datei', 'schaubild');
 }
 
 /** Die Vorgaben: nie gesetzt = ab Werk EIN. Ein gespeicherter Block bleibt, auch 'aus'. */
 function fb_ansage_vorgaben()
 {
-    return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('beschatten' => 1, 'geber' => 1), 'meldung' => meld_vorgaben(fb_meld_haken_vorgabe(), fb_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0);
+    return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('beschatten' => 1, 'geber' => 1), 'meldung' => meld_vorgaben(fb_meld_haken_vorgabe(), fb_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0, 'schaubild' => schaubild_vorgaben());
+}
+
+/** Der Satz, warum ein Schluessel der Sprachansagen nicht gilt (nie ein Wert); ohne Kennung des Moduls der allgemeine Satz. */
+function fb_ansage_warum($k, $w)
+{
+    $g = '';
+    if ($k === 'tts' && is_array($w)) { ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, fb_ansage_modi()); }
+    if ($k === 'ansage_regeln' && is_array($w)) { ansage_regeln_wert($w, $g); }
+    if ($g === '') { return fb_t('ANSAGEPLUGIN.M_FEHL'); }
+    $t = ansage_kennung_text($g, fb_ansage_k());
+    return strpos($t, $k . '.') === 0 ? $t : $k . ': ' . $t;
 }
 
 /** Wertpruefung fuer die Sprachansagen: null = nicht meine Schluessel, sonst tauglich ja/nein. */
@@ -5184,6 +5204,7 @@ function fb_ansage_wert($k, $w)
 {
     if (!in_array((string) $k, fb_ansage_schluessel(), true)) { return null; }
     if ((string) $k === 'meldung') { return !meld_block_pruefen($w, fb_ansage_anlaesse()); }     // 0.12.41
+    if ((string) $k === 'schaubild') { return !schaubild_block_pruefen($w); }
     $g = '';
     switch ((string) $k) {
         case 'tts':
@@ -7207,6 +7228,7 @@ function fb_sicherung_beschreibung(&$namen = null)
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())) + array('fehlt' => 'behalten'),
         'ansage_haken' => sicherung_block(array('beschatten', 'geber')) + array('fehlt' => 'behalten'),
         'meldung'      => meld_sicherung_knoten(fb_ansage_anlaesse(), fb_meld_k()),     // 0.12.41
+        'schaubild'    => schaubild_sicherung_knoten(array('t' => 'fb_t')),
         'fenster' => sicherung_liste(array_keys(fb_fenster_vorgabe()), 'kuerzel'),
         'raumflaechen' => sicherung_offen(),
         /* Gruppe 36 (0.12.20): eine Sicherung bis 0.12.19 kennt endpunkt_ein nicht - der geltende Wert
@@ -7340,7 +7362,7 @@ function fb_sicherung_freiwillig()
 function fb_sicherung_wert($k, $w, &$namen = null)
 {
     $fb_aw = fb_ansage_wert($k, $w);     // 0.12.22
-    if ($fb_aw !== null) { return $fb_aw ? array() : array(sprintf(fb_t('EINST.SICH_W_HAKEN'), $k)); }
+    if ($fb_aw !== null) { return $fb_aw ? array() : array(in_array($k, array('ansage_haken', 'ansage_aus_datei'), true) ? sprintf(fb_t('EINST.SICH_W_HAKEN'), $k) : fb_ansage_warum((string) $k, $w)); }
     if (!is_array($namen)) { $namen = array(); }     // X-3: Namen, nie Werte
     $zf = fb_zahlfelder();
     if (isset($zf[$k])) {

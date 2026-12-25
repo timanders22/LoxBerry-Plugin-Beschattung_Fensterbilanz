@@ -953,6 +953,9 @@ function fb_test_selbstpruefung()
                         : sprintf(fb_klartext('TEST.A_STELLUNG_ABW'), $st_t));
     }
 
+    list($ok, $txt) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $z[] = fb_pruefzeile(fb_klartext('SCHAUBILD.PRUEFUNG'), $ok, $txt);
+
     list($ok, $txt) = fb_probe_reiter();
     $z[] = fb_pruefzeile(fb_klartext('TEST.F_REITER'), $ok, $txt);
 
