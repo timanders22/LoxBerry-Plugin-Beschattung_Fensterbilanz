@@ -86,6 +86,7 @@ function fb_lbhome()
 }
 
 require_once __DIR__ . '/fb_sonne.php';
+require_once __DIR__ . '/gesund.php';
 
 if (!function_exists('fb_e')) {
     function fb_e($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
@@ -1933,6 +1934,7 @@ function fb_stand_voraus($stand)
 
 function fb_log($text)
 {
+    if (defined('FB_OHNE_LOG')) { return; }
     $p = fb_paths();
     if (!is_dir($p['logdir'])) { @mkdir($p['logdir'], 0775, true); }
     /* log/plugins liegt auf einer Ramdisk - eine unbegrenzt wachsende Datei
@@ -2896,8 +2898,7 @@ function fb_mqtt_zustand()
     };
     return array(
         'gefunden'  => 1,
-        'autostart' => in_array((string) $hol('Gatewayautostart', 'gatewayautostart'),
-                                array('1', 'true'), true) ? 1 : 0,
+        'autostart' => gesund_autostart($hol('Gatewayautostart', 'gatewayautostart')) ? 1 : 0,
         'udpport'   => (int) $hol('Udpinport', 'udpinport'),
         'fassung'   => (int) $hol('Gatewayversion', 'gatewayversion'),
     );
@@ -7750,36 +7751,10 @@ function fb_mqtt_noncached()
     return array('status/ok', 'status/befehle');
 }
 
-/**
- * Nachtwelle N3 (0.12.21): die angehakten Datenpunkte aus config/system/subscriptions.json des MQTT-Gateways V2
- * (Subscriptions[].Id je Thema, Noncached; Form wie Govee gv_mqtt_v2_haken_lage(), MGiSmart mg_v2_abos()). Rein.
- * Rueckgabe array(Thema => Noncached bool), null = keine JSON-Daten. Ohne Liste in der Datei: leer (nichts angehakt).
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function fb_mqtt_v2_abos($daten)
 {
-    if (!is_array($daten)) { return null; }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) { $liste = $daten[$s]; break; }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) { $id = trim($e[$k]); break; }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k]) && is_scalar($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-                break;
-            }
-        }
-        $abo[$id] = !empty($abo[$id]) || $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
 /**
@@ -7793,23 +7768,21 @@ function fb_mqtt_v2_abos($daten)
  */
 function fb_mqtt_v2_abgleich(array $namen, array $abo, $praefix)
 {
-    $fehlt = array();
-    $ohne = array();
-    $zuviel = array();
-    $da = 0;
-    $soll = 0;
-    $nc = 0;
+    $soll = array_map(function ($s) { $s['name'] = $s['thema']; return $s; }, fb_mqtt_v2_soll($namen, $praefix));
+    list($gut, $fehlt, $ohne, $zuviel, $da, $n) = gesund_haken_abgleich($soll, $abo);
+    return array($gut === 1, $fehlt, $ohne, $da, $n, count(array_filter(array_column($soll, 'noncached'))), $zuviel);
+}
+
+/** Die Themen, die im Gateway V2 einen Haken brauchen: array(thema, name, noncached). */
+function fb_mqtt_v2_soll(array $namen, $praefix)
+{
+    $aus = array();
     foreach ($namen as $e) {
         if (empty($e['haken'])) { continue; }
-        $soll++;
-        if (!empty($e['noncached'])) { $nc++; }
         $t = fb_mqtt_thema((string) $praefix . '/' . $e['thema']);
-        if (!array_key_exists($t, $abo)) { $fehlt[] = $t; continue; }
-        $da++;
-        if (!empty($e['noncached']) && !$abo[$t]) { $ohne[] = $t; }
-        elseif (empty($e['noncached']) && $abo[$t]) { $zuviel[] = $t; }
+        $aus[] = array('thema' => $t, 'name' => $e['name'], 'noncached' => !empty($e['noncached']));
     }
-    return array(!$fehlt && !$ohne && !$zuviel, $fehlt, $ohne, $da, $soll, $nc, $zuviel);
+    return $aus;
 }
 
 /**
@@ -7838,6 +7811,57 @@ function fb_mqtt_v2_haken_lage($cfg = null)
     return array(false, sprintf(fb_klartext('TEST.A_V2_FEHLT'), $da, $soll, fb_liste_kurz($fehlt, 8),
                                 fb_liste_kurz($ohne, 8))
         . ($zuviel ? ' ' . sprintf(fb_klartext('TEST.A_V2_NC_ZUVIEL'), fb_liste_kurz($zuviel, 8)) : ''));
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
+function fb_gesund_lage()
+{
+    $cfg = fb_config(false);
+    $bereit = (bool) fb_fenster(false);
+    $b = array($bereit ? null : gesund_b_einrichten(fb_klartext('ALLG.FENSTER')));
+    if ($bereit) {
+        $ort = abs((float) $cfg['breite']) >= 0.001 || abs((float) $cfg['laenge']) >= 0.001;
+        $b[] = gesund_b_fehlt($ort ? array() : array(fb_klartext('EINST.L_BREITE'), fb_klartext('EINST.L_LAENGE')));
+        $lauf = gesund_b_alter('LAUF', fb_alter(), max(900, 3 * (int) $cfg['rechentakt']));
+        $b[] = $lauf;
+        if ($ort && ($lauf === null || $lauf[0] === 6)) { $b = array_merge($b, fb_gesund_werte($cfg, $lauf === null ? fb_stand() : array())); }
+    }
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => $bereit, 'befunde' => $b, 'gut' => gesund_gut('WERTE', fb_messwerte_alter()),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? fb_mqtt_v2_soll(fb_mqtt_namen($cfg), $cfg['mqtt_topic']) : null);
+}
+
+/** Alter des juengsten gemeldeten Messwerts in s, -1 = keiner. */
+function fb_messwerte_alter()
+{
+    $t = 0;
+    foreach (fb_json_lesen(fb_paths()['messwerte']) as $w) {
+        if (is_array($w) && isset($w['t'])) { $t = max($t, (int) $w['t']); }
+    }
+    return $t > 0 ? max(0, time() - $t) : -1;
+}
+
+/** Die Befunde zu den Messwerten aus Loxone und zu den eingeschalteten Gegenproben. */
+function fb_gesund_werte($cfg, $stand)
+{
+    $ha = (int) $cfg['hoechstalter'];
+    $werte = gesund_b_alter('WERTE', fb_messwerte_alter(), max(3600, 3 * $ha), $ha);
+    $b = array($werte);
+    $seit = gesund_laufzeit();
+    if ($werte === null) {
+        $fehlt = array_diff(isset($stand['fehlend']) && is_array($stand['fehlend']) ? $stand['fehlend'] : array(),
+            isset($stand['verworfen']) ? array('strahlung') : array());
+        $groessen = fb_messgroessen();
+        $namen = array();
+        foreach ($fehlt as $n) { $namen[] = isset($groessen[$n]) ? fb_klartext($groessen[$n][2]) : $n; }
+        if ($namen) { $b[] = array($seit >= 0 && $seit <= $ha ? 6 : 4, sprintf(fb_klartext('GESUND.MESSWERTE'), gesund_aufzaehlung($namen))); }
+    }
+    if (isset($stand['verworfen'])) { $b[] = array(6, fb_klartext('GESUND.VERWORFEN')); }
+    $pv = fb_pv_pruefen($cfg);
+    if ($pv['warnt']) { $b[] = array(4, sprintf(fb_klartext('GESUND.PV'), $pv['abweichung'])); }
+    $n = !empty($cfg['stellung_ein']) && isset($stand['nicht_gefahren']) ? (int) $stand['nicht_gefahren'] : 0;
+    if ($n > 0) { $b[] = array(6, sprintf(fb_klartext('GESUND.STELLUNG'), $n)); }
+    return $b;
 }
 
 /**

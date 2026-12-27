@@ -96,6 +96,7 @@ if (!in_array('--selbsttest', $fb_argumente, true) && function_exists('posix_get
  * durch Zurueckbauen brechen laesst - nicht dadurch, dass er gruen ist.
  * -------------------------------------------------------------------- */
 if (in_array('--selbsttest', $fb_argumente, true)) {
+    define('FB_OHNE_LOG', 1);
     exit(fb_selbsttest());
 }
 
