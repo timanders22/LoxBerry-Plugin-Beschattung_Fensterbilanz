@@ -1,6 +1,6 @@
 # LoxBerry-Plugin „Beschattung Fensterbilanz"
 
-Version 0.12.45
+Version 0.12.46
 
 Ein Urteil je Fenster: **ist der Sonneneintrag durchs Glas gerade erwünscht?**
 Eine Zahl von −100 (unbedingt beschatten) bis +100 (Sonne hereinlassen), dazu
@@ -10,6 +10,14 @@ tokengeschützten HTTP-Endpunkt.
 **Das Plugin schaltet nichts.** Es ersetzt den `AutoJalousie`-Baustein nicht.
 Es liefert die eine Größe, die Loxone fehlt, und hängt an dessen Eingang
 `AutoShade`.
+
+## Neu in 0.12.46
+
+- **Beschattungsempfehlung kommt nach einer Messlücke nicht noch einmal:** Fehlen Messwerte, etwa nach einem Stromausfall, merkt sich das Plugin die schon gemeldete Empfehlung bis zum Ende des Tages. Bisher ging dieselbe Meldung erneut hinaus, sobald die Werte wiederkamen.
+- **Überholte Empfehlungen werden nicht mehr gesendet:** Verlangt ein Fenster keine Beschattung mehr, bevor Ansage und Nachricht hinausgegangen sind, entfallen beide.
+- Die Meldung, dass der Strahlungsgeber von der Ertragsprognose abweicht, wiederholt sich nicht mehr, wenn zwischendurch zu wenige Vergleichstage vorliegen.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
 
 ## Neu in 0.12.45
 

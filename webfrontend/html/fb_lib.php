@@ -5447,19 +5447,12 @@ function fb_ansage_warte($fn)
 {
     $d = fb_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -5577,11 +5570,11 @@ function fb_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function fb_ansage_senden($jetzt = null)
+function fb_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = fb_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = fb_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -5590,6 +5583,7 @@ function fb_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= FB_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = fb_ansage_cfg();
         fb_ansage_token_pflegen($conf);
@@ -5603,18 +5597,21 @@ function fb_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { fb_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             fb_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && fb_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { fb_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
 /**
  * Aus bin/fb_lauf.php nach einem gerechneten Lauf: die Flanken. Der Merker haelt je Fenster den letzten Stand und die PV-Warnung. Der erste Lauf ohne Merker spricht nicht
- * (sonst kaeme nach jedem Update alles auf einmal). Wechselt nur, was die Ansage betrifft; Stellung und Rueckwerte bleiben unberuehrt. Rueckgabe: Zahl der hingelegten Anlaesse.
+ * (sonst kaeme nach jedem Update alles auf einmal). Ohne Aussage (keine_daten) bleibt der Merker desselben Tages stehen. Endet ein Anlass, bevor er
+ * gesendet ist, faellt er aus der Warteliste. Wechselt nur, was die Ansage betrifft; Stellung und Rueckwerte bleiben unberuehrt. Rueckgabe: Zahl der hingelegten Anlaesse.
  */
 function fb_ansage_takt($stand, $jetzt = null, $anstossen = true)
 {
@@ -5628,12 +5625,21 @@ function fb_ansage_takt($stand, $jetzt = null, $anstossen = true)
     $alt = is_file($f) ? json_decode((string) @file_get_contents($f), true) : null;
     $erstes = !is_array($alt);
     $alt = $erstes ? array() : $alt;
-    $neu = array('fenster' => array(), 'pv' => 0);
+    $tag = date('Y-m-d', $jetzt === null ? time() : (int) $jetzt);
+    $heute = !isset($alt['tag']) || $alt['tag'] === $tag;
+    $neu = array('fenster' => array(), 'pv' => 0, 'tag' => $tag);
     $l = array();
+    $weg = array();
     foreach ($stand['fenster'] as $nr => $e) {
+        $war = $heute && !empty($alt['fenster'][(string) $nr]);
+        if (is_array($e) && isset($e['grund']) && $e['grund'] === 'keine_daten') {
+            $neu['fenster'][(string) $nr] = $war ? 1 : 0;
+            continue;
+        }
         $b = (is_array($e) && !empty($e['beschatten'])) ? 1 : 0;
         $neu['fenster'][(string) $nr] = $b;
-        if (!$erstes && $b === 1 && empty($alt['fenster'][(string) $nr]) && fb_ansage_anlass_an('beschatten', $cfg)) {
+        if ($war && $b === 0) { $weg[] = 'beschatten|' . $nr; }
+        if (!$erstes && $b === 1 && !$war && fb_ansage_anlass_an('beschatten', $cfg)) {
             $n = (is_array($e) && isset($e['kuerzel']) && (string) $e['kuerzel'] !== '') ? (string) $e['kuerzel'] : (string) $nr;
             $l[] = array('schluessel' => 'beschatten|' . $nr, 'text' => sprintf(fb_t('ANSAGEPLUGIN.SATZ_BESCHATTEN'), $n));
         }
@@ -5641,12 +5647,20 @@ function fb_ansage_takt($stand, $jetzt = null, $anstossen = true)
     $main = $anstossen ? fb_config() : fb_config(false);
     if (!empty($main['pv_gegenprobe'])) {
         $pv = fb_pv_pruefen($main);
-        $neu['pv'] = (!empty($pv['warnt']) && $pv['tage'] >= 10) ? 1 : 0;
+        $neu['pv'] = $pv['tage'] < 10 ? (empty($alt['pv']) ? 0 : 1) : (empty($pv['warnt']) ? 0 : 1);
         if (!$erstes && $neu['pv'] === 1 && empty($alt['pv']) && fb_ansage_anlass_an('geber', $cfg)) {
             $l[] = array('schluessel' => 'geber', 'text' => fb_t('ANSAGEPLUGIN.SATZ_GEBER'));
         }
     }
+    if ($neu['pv'] === 0 && !empty($alt['pv'])) { $weg[] = 'geber'; }
     @file_put_contents($f, (string) json_encode($neu));
+    if ($weg && is_file(fb_paths()['datadir'] . '/ansage_warte.json')) {
+        fb_ansage_warte(function ($w) use ($weg) {
+            return array(array_values(array_filter($w, function ($x) use ($weg) {
+                return !(is_array($x) && isset($x['schluessel']) && in_array($x['schluessel'], $weg, true));
+            })), null);
+        });
+    }
     if ($l) {
         if ($anstossen) {
             fb_ansage_token_pflegen($cfg);
